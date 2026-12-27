@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(kobuzapi_android LANGUAGES C CXX)
 
-# src_KobuzapiLib is a sibling repository of test_KobuzapiLib (in your own app: the submodule folder).
-set(KOBUZAPI_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../src_KobuzapiLib)
+# src_QobuzApi is a sibling repository of test_QobuzApi (in your own app: the submodule folder).
+set(KOBUZAPI_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../src_QobuzApi)
 
 add_subdirectory(${KOBUZAPI_SRC_DIR} ${CMAKE_CURRENT_BINARY_DIR}/kobuzapi_core)
 
