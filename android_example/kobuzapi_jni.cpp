@@ -191,7 +191,7 @@ Java_io_nava_kobuzapi_Kobuzapi_getTrackFileUrl(JNIEnv *env, jclass, jlong handle
         return nullptr;
     }
     const kb::FileUrl &f = result.value();
-    nlohmann::json j;
+    arc::json::Value j;
     if (f.track_id) j["track_id"] = *f.track_id;
     if (f.url) j["url"] = *f.url;
     if (f.format_id) j["format_id"] = *f.format_id;

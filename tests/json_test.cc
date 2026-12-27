@@ -5,7 +5,7 @@
 #include "core/json.hh"
 
 int main() {
-    using nlohmann::json;
+    using json = arc::json::Value;
     // flexible_name: string, {"display"} object, or other scalar.
     CHECK_EQ(*kb::jsonu::flexible_name(json::parse(R"({"name":"Miles"})"), "name"), std::string("Miles"));
     CHECK_EQ(*kb::jsonu::flexible_name(json::parse(R"({"name":{"display":"Davis"}})"), "name"),
