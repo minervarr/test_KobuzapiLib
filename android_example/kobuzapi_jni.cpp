@@ -101,32 +101,20 @@ std::string file_url_to_json(const kb::FileUrl &f) {
     return j.dump();
 }
 
-} // namespace
-
-extern "C" {
-
-JNIEXPORT jstring JNICALL
-Java_io_nava_kobuzapi_Kobuzapi_getLastError(JNIEnv *env, jclass) {
-    return jnew(env, g_last_error);
-}
-
-JNIEXPORT jstring JNICALL
-Java_io_nava_kobuzapi_Kobuzapi_version(JNIEnv *env, jclass) {
-    return jnew(env, "qobuzapi-android 2.0.0 (current Qobuz protocol 10.4.0.0)");
-}
-
-// app_id/app_secret may be empty: then credentials come from envPath's .env,
-// else the official Qobuz Android 10.4.0.0 constants.
-JNIEXPORT jlong JNICALL
-Java_io_nava_kobuzapi_Kobuzapi_create(JNIEnv *env, jclass, jstring jAppId,
-                                      jstring jAppSecret, jstring jCaBundlePath,
-                                      jstring jEnvPath) {
+jlong create_handle(JNIEnv *env, jstring jAppId, jstring jAppSecret,
+                    jstring jCaBundlePath, jstring jEnvPath,
+                    jstring jDeviceModel, jstring jDeviceOsVersion,
+                    jstring jDeviceManufacturerId, jstring jUserAgentPrefix) {
     try {
         kb::QobuzApiService::Config config;
         config.app_id = jstr(env, jAppId);
         config.app_secret = jstr(env, jAppSecret);
         config.ca_bundle_path = jstr(env, jCaBundlePath);
         config.env_path = jstr(env, jEnvPath);
+        config.device_model = jstr(env, jDeviceModel);
+        config.device_os_version = jstr(env, jDeviceOsVersion);
+        config.device_manufacturer_id = jstr(env, jDeviceManufacturerId);
+        config.user_agent_prefix = jstr(env, jUserAgentPrefix);
 
         auto service = kb::QobuzApiService::create(std::move(config));
         if (!service.ok()) {
@@ -141,6 +129,42 @@ Java_io_nava_kobuzapi_Kobuzapi_create(JNIEnv *env, jclass, jstring jAppId,
         set_unknown_error();
         return 0;
     }
+}
+
+} // namespace
+
+extern "C" {
+
+JNIEXPORT jstring JNICALL
+Java_io_nava_kobuzapi_Kobuzapi_getLastError(JNIEnv *env, jclass) {
+    return jnew(env, g_last_error);
+}
+
+JNIEXPORT jstring JNICALL
+Java_io_nava_kobuzapi_Kobuzapi_version(JNIEnv *env, jclass) {
+    return jnew(env, "qobuzapi-android 2.1.0 (current Qobuz protocol 10.4.0.0)");
+}
+
+// app_id/app_secret may be empty: then credentials come from envPath's .env,
+// else the official Qobuz Android 10.4.0.0 constants.
+JNIEXPORT jlong JNICALL
+Java_io_nava_kobuzapi_Kobuzapi_create(JNIEnv *env, jclass, jstring jAppId,
+                                      jstring jAppSecret, jstring jCaBundlePath,
+                                      jstring jEnvPath) {
+    return create_handle(env, jAppId, jAppSecret, jCaBundlePath, jEnvPath,
+                         nullptr, nullptr, nullptr, nullptr);
+}
+
+// Same as create(), plus the official device headers/User-Agent prefix.
+JNIEXPORT jlong JNICALL
+Java_io_nava_kobuzapi_Kobuzapi_createWithDevice(
+    JNIEnv *env, jclass, jstring jAppId, jstring jAppSecret,
+    jstring jCaBundlePath, jstring jEnvPath, jstring jDeviceModel,
+    jstring jDeviceOsVersion, jstring jDeviceManufacturerId,
+    jstring jUserAgentPrefix) {
+    return create_handle(env, jAppId, jAppSecret, jCaBundlePath, jEnvPath,
+                         jDeviceModel, jDeviceOsVersion,
+                         jDeviceManufacturerId, jUserAgentPrefix);
 }
 
 JNIEXPORT void JNICALL
@@ -207,6 +231,55 @@ Java_io_nava_kobuzapi_Kobuzapi_refreshTokens(JNIEnv *env, jclass, jlong handle) 
     } catch (...) {
         set_unknown_error();
         return nullptr;
+    }
+}
+
+// Persistable OAuth token state: {tokenType, accessToken, refreshToken,
+// expiresInSeconds-or-empty}. Returns null when no token is stored.
+JNIEXPORT jobjectArray JNICALL
+Java_io_nava_kobuzapi_Kobuzapi_getTokens(JNIEnv *env, jclass, jlong handle) {
+    try {
+        auto *h = handle_of(handle);
+        auto tokens = h->service.tokens();
+        if (!tokens) return nullptr;
+        std::vector<std::string> out = {
+            tokens->token_type,
+            tokens->access_token,
+            tokens->refresh_token,
+            tokens->expires_in ? std::to_string(*tokens->expires_in) : std::string(),
+        };
+        return to_string_array(env, out);
+    } catch (const std::exception &e) {
+        set_exception_error(e);
+        return nullptr;
+    } catch (...) {
+        set_unknown_error();
+        return nullptr;
+    }
+}
+
+// Restores an OAuth token pair without a network round-trip. Pass
+// expiresInSeconds < 0 when the stored value is unknown.
+JNIEXPORT void JNICALL
+Java_io_nava_kobuzapi_Kobuzapi_setTokens(JNIEnv *env, jclass, jlong handle,
+                                         jstring jTokenType, jstring jAccessToken,
+                                         jstring jRefreshToken,
+                                         jlong jExpiresInSeconds) {
+    try {
+        auto *h = handle_of(handle);
+        kb::OAuthTokens tokens;
+        tokens.token_type = jstr(env, jTokenType);
+        if (tokens.token_type.empty()) tokens.token_type = "Bearer";
+        tokens.access_token = jstr(env, jAccessToken);
+        tokens.refresh_token = jstr(env, jRefreshToken);
+        if (jExpiresInSeconds >= 0) {
+            tokens.expires_in = static_cast<int64_t>(jExpiresInSeconds);
+        }
+        h->service.set_tokens(std::move(tokens));
+    } catch (const std::exception &e) {
+        set_exception_error(e);
+    } catch (...) {
+        set_unknown_error();
     }
 }
 

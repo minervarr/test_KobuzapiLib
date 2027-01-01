@@ -22,8 +22,8 @@ static bool throws_crypto(const std::function<void()> &fn) {
 int main() {
     CHECK_EQ(kbproto::md5_hex("abc"),
              std::string("900150983cd24fb0d6963f7d28e17f72"));
-    CHECK_EQ(kbproto::md5_hex("5f4dcc3b5aa765d61d8327deb882cf99"),
-             kbproto::md5_hex("5f4dcc3b5aa765d61d8327deb882cf99"));
+    CHECK_EQ(kbproto::md5_hex("password"),
+             std::string("5f4dcc3b5aa765d61d8327deb882cf99"));
     CHECK_EQ(kbproto::to_hex(view(kbproto::sha256(view("abc")))),
              std::string("ba7816bf8f01cfea414140de5dae2223"
                          "b00361a396177a9cb410ff61f20015ad"));

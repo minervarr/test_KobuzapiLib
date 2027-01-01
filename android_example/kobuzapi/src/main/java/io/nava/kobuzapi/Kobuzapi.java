@@ -44,6 +44,21 @@ public final class Kobuzapi {
     public static native long create(String appId, String appSecret, String caBundlePath,
                                      String envPath);
 
+    /**
+     * Same as {@link #create} plus the official device headers and
+     * User-Agent prefix. Pass
+     * {@code Build.MODEL}, {@code Build.VERSION.RELEASE}, the persistent
+     * install UUID and the platform HTTP agent (for example
+     * {@code "Dalvik/2.1.0 (Linux; U; Android 15; Pixel 9)"}); empty strings
+     * use the protocol defaults.
+     */
+    public static native long createWithDevice(String appId, String appSecret,
+                                               String caBundlePath, String envPath,
+                                               String deviceModel,
+                                               String deviceOsVersion,
+                                               String deviceManufacturerId,
+                                               String userAgentPrefix);
+
     /** Frees a service handle. */
     public static native void destroy(long handle);
 
@@ -55,6 +70,23 @@ public final class Kobuzapi {
 
     /** Refreshes OAuth2 tokens. Returns the new access token, or null. */
     public static native String refreshTokens(long handle);
+
+    /**
+     * Returns the stored OAuth token state as
+     * {@code {tokenType, accessToken, refreshToken, expiresInSeconds}} where
+     * the last element is empty when unknown, or null if not authenticated.
+     * Persist these fields in secure storage so a restarted app can call
+     * {@link #setTokens} and refresh expired access tokens.
+     */
+    public static native String[] getTokens(long handle);
+
+    /**
+     * Restores an OAuth token pair without a network round-trip.
+     * {@code expiresInSeconds < 0} means unknown. Never log tokens.
+     */
+    public static native void setTokens(long handle, String tokenType,
+                                        String accessToken, String refreshToken,
+                                        long expiresInSeconds);
 
     /** Sets a previously obtained access token without a network round-trip. */
     public static native void setAuthToken(long handle, String token);

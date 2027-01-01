@@ -197,6 +197,13 @@ int main(int argc, char **argv) {
                   << "\n";
     }
 
+    auto raw_album = svc.get_json("album/get", {{"album_id", album_id},
+                                                {"extra", "track_ids"}});
+    const auto *raw_description = raw_album.ok() ? raw_album.value().find("description") : nullptr;
+    check(raw_album.ok() && raw_description && raw_description->is_string(),
+          "raw get_json album/get",
+          raw_album.ok() ? nullptr : &raw_album.error());
+
     auto artist = svc.get_artist(48095, std::nullopt);
     check(artist.ok() && artist.value().name && !artist.value().name->empty(),
           "artist/get", artist.ok() ? nullptr : &artist.error());

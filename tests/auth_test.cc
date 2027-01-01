@@ -132,7 +132,7 @@ int main(int argc, char **argv) {
     CHECK(no_refresh.error().code == kb::ErrorCode::Authentication);
 
     // Bounded HTTP client rejects non-HTTPS URLs and malformed headers/body
-    // without invoking the network.
+    // without invoking the network, and honors pre-existing cancellation.
     {
         kb::CurlHttpClient http({});
         auto insecure = http.request("GET", "http://example.com/", {}, "");
@@ -145,6 +145,48 @@ int main(int argc, char **argv) {
         CHECK(!bad_header.ok());
         auto bad_service_url = svc.cdn_get("http://example.com/");
         CHECK(!bad_service_url.ok());
+
+        std::atomic<bool> already_canceled{true};
+        auto canceled_http = http.request("GET", "https://example.com/", {}, "",
+                                          &already_canceled);
+        CHECK(!canceled_http.ok() &&
+              canceled_http.error().code == kb::ErrorCode::Canceled);
+        auto canceled_cdn = svc.cdn_get("https://example.com/", {},
+                                        &already_canceled);
+        CHECK(!canceled_cdn.ok() &&
+              canceled_cdn.error().code == kb::ErrorCode::Canceled);
+    }
+
+    // Device header/User-Agent configuration is validated on construction.
+    {
+        kb::QobuzApiService::Config bad_device;
+        bad_device.device_model = "Model\r\nX-Injected: 1";
+        auto bad_device_result = kb::QobuzApiService::with_credentials(bad_device);
+        CHECK(!bad_device_result.ok());
+        CHECK(bad_device_result.error().code == kb::ErrorCode::Initialization);
+
+        kb::QobuzApiService::Config with_device;
+        with_device.device_model = "Pixel 9";
+        with_device.device_os_version = "15";
+        with_device.device_manufacturer_id =
+            "11111111-2222-3333-4444-555555555555";
+        with_device.user_agent_prefix =
+            "Dalvik/2.1.0 (Linux; U; Android 15; Pixel 9)";
+        auto configured = kb::QobuzApiService::with_credentials(with_device);
+        CHECK(configured.ok());
+    }
+
+    // String-ID favorites validate without network; alphanumeric album IDs
+    // are supported like the official favorite/create and favorite/delete.
+    {
+        auto invalid_type = svc.add_user_favorites(
+            std::vector<std::string>{"ktgyd5p65lhrn"}, "bogus");
+        CHECK(!invalid_type.ok() &&
+              invalid_type.error().code == kb::ErrorCode::InvalidParameter);
+        auto empty_ids = svc.delete_user_favorites(
+            std::vector<std::string>{}, "albums");
+        CHECK(!empty_ids.ok() &&
+              empty_ids.error().code == kb::ErrorCode::InvalidParameter);
     }
 
     // Download cancellation before any network access and partial detection.
