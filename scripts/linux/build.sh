@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build test_QobuzApi (which compiles the sibling src_QobuzApi) and run its tests on Linux.
 # Moved here and rewritten from src_QobuzApi/scripts/linux: build scripts are per platform and do not belong in src_.
-# Needs cmake, a C++17 compiler, system libcurl and TagLib 2 (Arch: pacman -S curl taglib; Debian: libcurl4-openssl-dev libtag1-dev).
+# Needs cmake, a C++17 compiler and system libcurl (Arch: pacman -S curl; Debian: libcurl4-openssl-dev).
 # Not how consumers use the library: they add_subdirectory() src_QobuzApi themselves.
 set -e
 
@@ -13,4 +13,4 @@ cmake --build "$build" -j"$(nproc)"
 ctest --test-dir "$build" --output-on-failure
 
 echo
-echo "Done: $build (kobuzapi_core, arc_util, arc_net, arc_tag and the tests)"
+echo "Done: $build (kobuzapi_core, arc_util, arc_net, arc_tag, arc_json and the tests)"

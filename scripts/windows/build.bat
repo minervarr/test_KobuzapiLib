@@ -1,7 +1,7 @@
 @echo off
 REM Build test_QobuzApi (which compiles the sibling src_QobuzApi) and run its tests on Windows.
-REM Moved here and rewritten from src_QobuzApi\scripts\windows. Needs CMake, Ninja, MSVC and a curl and a TagLib
-REM providing CURL::libcurl / TagLib::tag CMake targets (for example through vcpkg).
+REM Moved here and rewritten from src_QobuzApi\scripts\windows. Needs CMake, Ninja, MSVC and a curl
+REM providing CURL::libcurl (for example through vcpkg). Tagging needs no third-party library.
 setlocal
 cd /d "%~dp0..\.."
 set BUILD=%~1

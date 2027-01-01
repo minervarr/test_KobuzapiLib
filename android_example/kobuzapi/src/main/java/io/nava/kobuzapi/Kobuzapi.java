@@ -1,7 +1,9 @@
 package io.nava.kobuzapi;
 
 /**
- * Native Qobuz API client (C++ port of the kobuzapi Rust library).
+ * Native Qobuz API client using the current Qobuz application protocol
+ * (OAuth2 token refresh, API sessions, signed requests, encrypted DASH
+ * streaming/downloads and metadata tagging).
  *
  * <p>Usage: obtain a service handle via {@link #create}, authenticate with
  * {@link #login} or {@link #loginWithToken}, then call API/download methods.
@@ -34,10 +36,10 @@ public final class Kobuzapi {
 
     /**
      * Creates a service handle. Pass empty appId/appSecret to load them from
-     * the .env file at {@code envPath} or scrape them from the Qobuz web
-     * player. {@code caBundlePath} must point to a PEM CA bundle (extract
-     * cacert.pem from assets to app-private storage first). Returns 0 on
-     * failure.
+     * the .env file at {@code envPath}, else use the official Qobuz Android
+     * 10.4.0.0 application credentials. {@code caBundlePath} must point to a
+     * PEM CA bundle (extract cacert.pem from assets to app-private storage
+     * first). Returns 0 on failure.
      */
     public static native long create(String appId, String appSecret, String caBundlePath,
                                      String envPath);
@@ -45,14 +47,20 @@ public final class Kobuzapi {
     /** Frees a service handle. */
     public static native void destroy(long handle);
 
-    /** Email/password login. Returns the user auth token, or null. */
+    /** Email/password OAuth2 login. Returns the access token, or null. */
     public static native String login(long handle, String email, String password);
 
-    /** Token login. Returns the account country code (may be empty), or null. */
+    /** Validates an existing access token. Returns the account country code, or null. */
     public static native String loginWithToken(long handle, String userId, String token);
 
-    /** Sets a previously obtained auth token without a login round-trip. */
+    /** Refreshes OAuth2 tokens. Returns the new access token, or null. */
+    public static native String refreshTokens(long handle);
+
+    /** Sets a previously obtained access token without a network round-trip. */
     public static native void setAuthToken(long handle, String token);
+
+    /** True when an access token is stored on the handle. */
+    public static native boolean isAuthenticated(long handle);
 
     /**
      * Generic signed GET against the Qobuz API, e.g.
@@ -62,7 +70,11 @@ public final class Kobuzapi {
     public static native String apiGet(long handle, String endpoint, String[] keys,
                                        String[] values);
 
-    /** Returns the signed download URL response as JSON, or null. */
+    /**
+     * Returns the current media descriptor as JSON (`file_type` is `full` or
+     * `preview`; full descriptors contain url_template, segments_count,
+     * secret_key_hex, etc.), or null.
+     */
     public static native String getTrackFileUrl(long handle, long trackId, int formatId);
 
     /** Downloads one track; returns its file path, or null. */

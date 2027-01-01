@@ -2,21 +2,20 @@
 //
 // Conventions: no exceptions cross the boundary; failures return null/false/0
 // and store a message retrievable via getLastError() (thread-local). Search
-// and browse calls return the raw API JSON for the Kotlin/Java side to parse.
+// and browse calls return raw Qobuz API JSON for the Java side to parse.
 // Download progress is exposed by polling getProgress().
 
 #include <jni.h>
 
 #include <atomic>
 #include <cstdint>
-#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
 
+#include <arc/json.hh>
 #include "api/service.hh"
 #include "core/errors.hh"
-#include "core/json.hh"
 #include "download/download.hh"
 
 namespace {
@@ -48,6 +47,8 @@ std::string jstr(JNIEnv *env, jstring js) {
 jstring jnew(JNIEnv *env, const std::string &s) { return env->NewStringUTF(s.c_str()); }
 
 void set_error(const kb::Error &e) { g_last_error = e.message; }
+void set_exception_error(const std::exception &e) { g_last_error = e.what(); }
+void set_unknown_error() { g_last_error = "unknown native error"; }
 
 kb::DownloadOptions make_options(ServiceHandle *h, jboolean embed_metadata,
                                  jint concurrency) {
@@ -65,15 +66,39 @@ kb::DownloadOptions make_options(ServiceHandle *h, jboolean embed_metadata,
 }
 
 jobjectArray to_string_array(JNIEnv *env, const std::vector<std::string> &v) {
-    jobjectArray arr =
-        env->NewObjectArray(static_cast<jsize>(v.size()), env->FindClass("java/lang/String"),
-                            nullptr);
+    jclass string_class = env->FindClass("java/lang/String");
+    if (!string_class) return nullptr;
+    jobjectArray arr = env->NewObjectArray(static_cast<jsize>(v.size()),
+                                           string_class, nullptr);
+    if (!arr) return nullptr;
     for (jsize i = 0; i < static_cast<jsize>(v.size()); ++i) {
         jstring s = jnew(env, v[i]);
+        if (!s) break;
         env->SetObjectArrayElement(arr, i, s);
         env->DeleteLocalRef(s);
     }
+    env->DeleteLocalRef(string_class);
     return arr;
+}
+
+std::string file_url_to_json(const kb::FileUrl &f) {
+    arc::json::Value j = arc::json::Value::object();
+    if (f.track_id) j["track_id"] = *f.track_id;
+    if (f.url) j["url"] = *f.url;
+    if (f.format_id) j["format_id"] = *f.format_id;
+    if (f.mime_type) j["mime_type"] = *f.mime_type;
+    if (f.duration) j["duration"] = *f.duration;
+    if (f.sampling_rate) j["sampling_rate"] = *f.sampling_rate;
+    if (f.bit_depth) j["bit_depth"] = *f.bit_depth;
+    if (f.file_type) j["file_type"] = *f.file_type;
+    if (f.url_template) j["url_template"] = *f.url_template;
+    if (f.segments_count) j["segments_count"] = *f.segments_count;
+    if (f.channels_count) j["channels_count"] = *f.channels_count;
+    if (f.codec) j["codec"] = *f.codec;
+    if (f.secret_key_hex) j["secret_key_hex"] = *f.secret_key_hex;
+    if (f.audio_file_id) j["audio_file_id"] = *f.audio_file_id;
+    if (f.blob) j["blob"] = *f.blob;
+    return j.dump();
 }
 
 } // namespace
@@ -87,27 +112,35 @@ Java_io_nava_kobuzapi_Kobuzapi_getLastError(JNIEnv *env, jclass) {
 
 JNIEXPORT jstring JNICALL
 Java_io_nava_kobuzapi_Kobuzapi_version(JNIEnv *env, jclass) {
-    return jnew(env, "kobuzapi-android 1.0.0 (port of kobuzapi 1.0.1)");
+    return jnew(env, "qobuzapi-android 2.0.0 (current Qobuz protocol 10.4.0.0)");
 }
 
-// app_id/app_secret may be empty: then credentials come from envPath's .env
-// or are scraped from the Qobuz web player.
+// app_id/app_secret may be empty: then credentials come from envPath's .env,
+// else the official Qobuz Android 10.4.0.0 constants.
 JNIEXPORT jlong JNICALL
 Java_io_nava_kobuzapi_Kobuzapi_create(JNIEnv *env, jclass, jstring jAppId,
                                       jstring jAppSecret, jstring jCaBundlePath,
                                       jstring jEnvPath) {
-    kb::QobuzApiService::Config config;
-    config.app_id = jstr(env, jAppId);
-    config.app_secret = jstr(env, jAppSecret);
-    config.ca_bundle_path = jstr(env, jCaBundlePath);
-    config.env_path = jstr(env, jEnvPath);
+    try {
+        kb::QobuzApiService::Config config;
+        config.app_id = jstr(env, jAppId);
+        config.app_secret = jstr(env, jAppSecret);
+        config.ca_bundle_path = jstr(env, jCaBundlePath);
+        config.env_path = jstr(env, jEnvPath);
 
-    auto service = kb::QobuzApiService::create(std::move(config));
-    if (!service.ok()) {
-        set_error(service.error());
+        auto service = kb::QobuzApiService::create(std::move(config));
+        if (!service.ok()) {
+            set_error(service.error());
+            return 0;
+        }
+        return reinterpret_cast<jlong>(new ServiceHandle(service.take()));
+    } catch (const std::exception &e) {
+        set_exception_error(e);
+        return 0;
+    } catch (...) {
+        set_unknown_error();
         return 0;
     }
-    return reinterpret_cast<jlong>(new ServiceHandle(service.take()));
 }
 
 JNIEXPORT void JNICALL
@@ -115,36 +148,84 @@ Java_io_nava_kobuzapi_Kobuzapi_destroy(JNIEnv *, jclass, jlong handle) {
     delete handle_of(handle);
 }
 
-// Returns the user_auth_token, or null on failure.
+// Returns the OAuth access token, or null on failure.
 JNIEXPORT jstring JNICALL
 Java_io_nava_kobuzapi_Kobuzapi_login(JNIEnv *env, jclass, jlong handle, jstring jEmail,
                                      jstring jPassword) {
-    auto *h = handle_of(handle);
-    auto result = h->service.login(jstr(env, jEmail), jstr(env, jPassword));
-    if (!result.ok()) {
-        set_error(result.error());
+    try {
+        auto *h = handle_of(handle);
+        auto result = h->service.login(jstr(env, jEmail), jstr(env, jPassword));
+        if (!result.ok()) {
+            set_error(result.error());
+            return nullptr;
+        }
+        return jnew(env, result.value().first);
+    } catch (const std::exception &e) {
+        set_exception_error(e);
+        return nullptr;
+    } catch (...) {
+        set_unknown_error();
         return nullptr;
     }
-    return jnew(env, result.value().first);
 }
 
 // Returns the account country code (may be empty), or null on failure.
 JNIEXPORT jstring JNICALL
 Java_io_nava_kobuzapi_Kobuzapi_loginWithToken(JNIEnv *env, jclass, jlong handle,
                                               jstring jUserId, jstring jToken) {
-    auto *h = handle_of(handle);
-    auto result = h->service.login_with_token(jstr(env, jUserId), jstr(env, jToken));
-    if (!result.ok()) {
-        set_error(result.error());
+    try {
+        auto *h = handle_of(handle);
+        auto result = h->service.login_with_token(jstr(env, jUserId), jstr(env, jToken));
+        if (!result.ok()) {
+            set_error(result.error());
+            return nullptr;
+        }
+        return jnew(env, result.value());
+    } catch (const std::exception &e) {
+        set_exception_error(e);
+        return nullptr;
+    } catch (...) {
+        set_unknown_error();
         return nullptr;
     }
-    return jnew(env, result.value());
+}
+
+// Refreshes the OAuth token pair and returns the new access token, or null.
+JNIEXPORT jstring JNICALL
+Java_io_nava_kobuzapi_Kobuzapi_refreshTokens(JNIEnv *env, jclass, jlong handle) {
+    try {
+        auto *h = handle_of(handle);
+        auto result = h->service.refresh_tokens();
+        if (!result.ok()) {
+            set_error(result.error());
+            return nullptr;
+        }
+        return jnew(env, result.value().access_token);
+    } catch (const std::exception &e) {
+        set_exception_error(e);
+        return nullptr;
+    } catch (...) {
+        set_unknown_error();
+        return nullptr;
+    }
 }
 
 JNIEXPORT void JNICALL
 Java_io_nava_kobuzapi_Kobuzapi_setAuthToken(JNIEnv *env, jclass, jlong handle,
                                             jstring jToken) {
-    handle_of(handle)->service.set_auth_token(jstr(env, jToken));
+    try {
+        handle_of(handle)->service.set_auth_token(jstr(env, jToken));
+    } catch (...) {
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_io_nava_kobuzapi_Kobuzapi_isAuthenticated(JNIEnv *, jclass, jlong handle) {
+    try {
+        return handle_of(handle)->service.is_authenticated() ? JNI_TRUE : JNI_FALSE;
+    } catch (...) {
+        return JNI_FALSE;
+    }
 }
 
 // Generic signed GET; returns the raw response JSON. Endpoint e.g.
@@ -152,67 +233,117 @@ Java_io_nava_kobuzapi_Kobuzapi_setAuthToken(JNIEnv *env, jclass, jlong handle,
 JNIEXPORT jstring JNICALL
 Java_io_nava_kobuzapi_Kobuzapi_apiGet(JNIEnv *env, jclass, jlong handle, jstring jEndpoint,
                                       jobjectArray jKeys, jobjectArray jValues) {
-    auto *h = handle_of(handle);
+    try {
+        auto *h = handle_of(handle);
 
-    kb::api::Params params;
-    jsize n_keys = jKeys ? env->GetArrayLength(jKeys) : 0;
-    jsize n_values = jValues ? env->GetArrayLength(jValues) : 0;
-    for (jsize i = 0; i < n_keys && i < n_values; ++i) {
-        auto jk = (jstring)env->GetObjectArrayElement(jKeys, i);
-        auto jv = (jstring)env->GetObjectArrayElement(jValues, i);
-        params.emplace_back(jstr(env, jk), jstr(env, jv));
-        env->DeleteLocalRef(jk);
-        env->DeleteLocalRef(jv);
-    }
+        kb::api::Params params;
+        jsize n_keys = jKeys ? env->GetArrayLength(jKeys) : 0;
+        jsize n_values = jValues ? env->GetArrayLength(jValues) : 0;
+        for (jsize i = 0; i < n_keys && i < n_values; ++i) {
+            auto jk = (jstring)env->GetObjectArrayElement(jKeys, i);
+            auto jv = (jstring)env->GetObjectArrayElement(jValues, i);
+            params.emplace_back(jstr(env, jk), jstr(env, jv));
+            env->DeleteLocalRef(jk);
+            env->DeleteLocalRef(jv);
+        }
 
-    auto token = h->service.require_auth_token();
-    if (!token.ok()) {
-        set_error(token.error());
+        auto token = h->service.require_auth_token();
+        if (!token.ok()) {
+            set_error(token.error());
+            return nullptr;
+        }
+        auto result = kb::api::signed_get_raw(h->service.http_client(),
+                                              h->service.base_url(),
+                                              jstr(env, jEndpoint),
+                                              std::move(params),
+                                              h->service.request_auth(token.value()));
+        if (!result.ok()) {
+            set_error(result.error());
+            return nullptr;
+        }
+        return jnew(env, result.value());
+    } catch (const std::exception &e) {
+        set_exception_error(e);
+        return nullptr;
+    } catch (...) {
+        set_unknown_error();
         return nullptr;
     }
-    auto result = kb::api::signed_get_raw(h->service.http_client(), h->service.base_url(),
-                                          jstr(env, jEndpoint), std::move(params),
-                                          h->service.request_auth(token.value()));
-    if (!result.ok()) {
-        set_error(result.error());
-        return nullptr;
-    }
-    return jnew(env, result.value());
 }
 
-// Returns the signed file URL response as JSON, or null on failure.
+// Returns the current media descriptor as JSON (format, segments, template,
+// media key, etc.) or null on failure.
 JNIEXPORT jstring JNICALL
 Java_io_nava_kobuzapi_Kobuzapi_getTrackFileUrl(JNIEnv *env, jclass, jlong handle,
                                                jlong trackId, jint formatId) {
-    auto *h = handle_of(handle);
-    auto result = h->service.get_track_file_url(trackId, formatId);
-    if (!result.ok()) {
-        set_error(result.error());
+    try {
+        auto *h = handle_of(handle);
+        auto result = h->service.get_media_file(trackId, formatId, "stream");
+        if (!result.ok()) {
+            set_error(result.error());
+            return nullptr;
+        }
+        kb::FileUrl f;
+        if (const auto *full = std::get_if<kb::FullMediaFile>(&result.value())) {
+            f.track_id = static_cast<int>(trackId);
+            f.format_id = full->format_id;
+            f.mime_type = full->mime_type;
+            f.sampling_rate = static_cast<double>(full->sampling_rate);
+            f.bit_depth = full->bits_depth;
+            f.file_type = "full";
+            f.url_template = full->url_template;
+            f.segments_count = full->segments_count;
+            f.channels_count = full->channels_count;
+            f.codec = full->codec;
+            f.secret_key_hex = full->secret_key_hex;
+            f.audio_file_id = full->audio_file_id;
+            f.blob = full->tracking_blob;
+            if (!full->duration.empty()) {
+                try { f.duration = std::stod(full->duration); } catch (...) {}
+            }
+        } else if (const auto *preview = std::get_if<kb::PreviewMediaResult>(&result.value())) {
+            f.track_id = static_cast<int>(trackId);
+            f.format_id = preview->format_id;
+            f.mime_type = preview->mime_type;
+            f.duration = static_cast<double>(preview->duration);
+            f.url = preview->url;
+            f.file_type = "preview";
+            f.blob = preview->blob;
+        } else {
+            g_last_error = "unknown media descriptor";
+            return nullptr;
+        }
+        return jnew(env, file_url_to_json(f));
+    } catch (const std::exception &e) {
+        set_exception_error(e);
+        return nullptr;
+    } catch (...) {
+        set_unknown_error();
         return nullptr;
     }
-    const kb::FileUrl &f = result.value();
-    arc::json::Value j;
-    if (f.track_id) j["track_id"] = *f.track_id;
-    if (f.url) j["url"] = *f.url;
-    if (f.format_id) j["format_id"] = *f.format_id;
-    if (f.mime_type) j["mime_type"] = *f.mime_type;
-    if (f.sampling_rate) j["sampling_rate"] = *f.sampling_rate;
-    if (f.bit_depth) j["bit_depth"] = *f.bit_depth;
-    return jnew(env, j.dump());
 }
 
 JNIEXPORT jstring JNICALL
 Java_io_nava_kobuzapi_Kobuzapi_downloadTrack(JNIEnv *env, jclass, jlong handle, jint trackId,
                                              jint formatId, jstring jOutputDir,
                                              jboolean embedMetadata) {
-    auto *h = handle_of(handle);
-    auto result = kb::download_track(h->service, trackId, formatId, jstr(env, jOutputDir),
-                                     make_options(h, embedMetadata, 0));
-    if (!result.ok()) {
-        set_error(result.error());
+    try {
+        auto *h = handle_of(handle);
+        auto result = kb::download_track(h->service, trackId, formatId,
+                                         jstr(env, jOutputDir),
+                                         make_options(h, embedMetadata, 0));
+        if (!result.ok()) {
+            set_error(result.error());
+            return nullptr;
+        }
+        return jnew(env, result.value());
+    } catch (const std::exception &e) {
+        set_exception_error(e);
+        return nullptr;
+    } catch (...) {
+        set_unknown_error();
         return nullptr;
     }
-    return jnew(env, result.value());
 }
 
 JNIEXPORT jobjectArray JNICALL
@@ -220,15 +351,23 @@ Java_io_nava_kobuzapi_Kobuzapi_downloadAlbum(JNIEnv *env, jclass, jlong handle,
                                              jstring jAlbumId, jint formatId,
                                              jstring jOutputDir, jboolean embedMetadata,
                                              jint concurrency) {
-    auto *h = handle_of(handle);
-    auto result =
-        kb::download_album(h->service, jstr(env, jAlbumId), formatId, jstr(env, jOutputDir),
-                           make_options(h, embedMetadata, concurrency));
-    if (!result.ok()) {
-        set_error(result.error());
+    try {
+        auto *h = handle_of(handle);
+        auto result = kb::download_album(
+            h->service, jstr(env, jAlbumId), formatId, jstr(env, jOutputDir),
+            make_options(h, embedMetadata, concurrency));
+        if (!result.ok()) {
+            set_error(result.error());
+            return nullptr;
+        }
+        return to_string_array(env, result.value());
+    } catch (const std::exception &e) {
+        set_exception_error(e);
+        return nullptr;
+    } catch (...) {
+        set_unknown_error();
         return nullptr;
     }
-    return to_string_array(env, result.value());
 }
 
 JNIEXPORT jobjectArray JNICALL
@@ -236,15 +375,23 @@ Java_io_nava_kobuzapi_Kobuzapi_downloadPlaylist(JNIEnv *env, jclass, jlong handl
                                                 jstring jPlaylistId, jint formatId,
                                                 jstring jOutputDir, jboolean embedMetadata,
                                                 jint concurrency) {
-    auto *h = handle_of(handle);
-    auto result = kb::download_playlist(h->service, jstr(env, jPlaylistId), formatId,
-                                        jstr(env, jOutputDir),
-                                        make_options(h, embedMetadata, concurrency));
-    if (!result.ok()) {
-        set_error(result.error());
+    try {
+        auto *h = handle_of(handle);
+        auto result = kb::download_playlist(
+            h->service, jstr(env, jPlaylistId), formatId, jstr(env, jOutputDir),
+            make_options(h, embedMetadata, concurrency));
+        if (!result.ok()) {
+            set_error(result.error());
+            return nullptr;
+        }
+        return to_string_array(env, result.value());
+    } catch (const std::exception &e) {
+        set_exception_error(e);
+        return nullptr;
+    } catch (...) {
+        set_unknown_error();
         return nullptr;
     }
-    return to_string_array(env, result.value());
 }
 
 JNIEXPORT jobjectArray JNICALL
@@ -252,18 +399,25 @@ Java_io_nava_kobuzapi_Kobuzapi_downloadArtist(JNIEnv *env, jclass, jlong handle,
                                               jint artistId, jint formatId,
                                               jstring jOutputDir, jboolean embedMetadata,
                                               jint concurrency) {
-    auto *h = handle_of(handle);
-    auto result =
-        kb::download_artist(h->service, artistId, formatId, jstr(env, jOutputDir),
-                            make_options(h, embedMetadata, concurrency));
-    if (!result.ok()) {
-        set_error(result.error());
+    try {
+        auto *h = handle_of(handle);
+        auto result = kb::download_artist(
+            h->service, artistId, formatId, jstr(env, jOutputDir),
+            make_options(h, embedMetadata, concurrency));
+        if (!result.ok()) {
+            set_error(result.error());
+            return nullptr;
+        }
+        return to_string_array(env, result.value());
+    } catch (const std::exception &e) {
+        set_exception_error(e);
+        return nullptr;
+    } catch (...) {
+        set_unknown_error();
         return nullptr;
     }
-    return to_string_array(env, result.value());
 }
 
-// Requests cancellation of in-flight downloads on this handle.
 JNIEXPORT void JNICALL
 Java_io_nava_kobuzapi_Kobuzapi_cancelDownloads(JNIEnv *, jclass, jlong handle) {
     handle_of(handle)->cancel.store(true, std::memory_order_relaxed);
@@ -286,7 +440,7 @@ Java_io_nava_kobuzapi_Kobuzapi_getProgress(JNIEnv *env, jclass, jlong handle) {
         values[2] = static_cast<jlong>(h->progress_total);
     }
     jlongArray arr = env->NewLongArray(3);
-    env->SetLongArrayRegion(arr, 0, 3, values);
+    if (arr) env->SetLongArrayRegion(arr, 0, 3, values);
     return arr;
 }
 

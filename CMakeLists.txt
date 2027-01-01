@@ -1,18 +1,20 @@
-# test_QobuzApi: tests of the kobuzapi_core library (KawusapiCC).
+# test_QobuzApi: tests of the kobuzapi_core library (QobuzApi).
 # The library lives in a SIBLING repository (src_QobuzApi); the documentation in doc_QobuzApi.
-# The original repository had NO tests. These are NEW tests written for the split:
-#   - the library sources compile and link (kobuzapi_core, plus every public header compiled on its own);
-#   - unit tests of the pure logic that needs no network, no Android and no hardware
-#     (request signing, performer parsing, error mapping, JSON models, .env credentials).
-# NOT covered here: android_example/ (JNI + Gradle need the Android SDK/NDK; moved from src_android_KobuzapiLib), live Qobuz requests.
+# Tests (no network, no Android device, no hardware): core build/header checks,
+# modern signing, crypto primitives, DASH segment/key decryption, MP4/FLAC/MP3
+# tagging, model parsing, .env credentials, auth state and credential refresh.
+# The developer live-validation tool (qobuzapi_live_validate) needs real
+# credentials supplied at runtime. android_example/ builds the JNI Android
+# library with the installed SDK/NDK (see doc_QobuzApi/manual.tex).
 #
-# Needs: a C++17 compiler, system libcurl (CURL::libcurl) and TagLib 2 (find_package(taglib)),
-# and the engine submodule populated in src_QobuzApi (git submodule update --init).
+# Needs: a C++17 compiler, system libcurl (CURL::libcurl), and the engine
+# submodule populated in src_QobuzApi (git submodule update --init). Tagging is
+# implemented without third-party libraries (FLAC/MP3 via arc_tag, MP4 native).
 #
 #   (or scripts/linux/build.sh)
 #   cmake -S test_QobuzApi -B build -G Ninja && cmake --build build && ctest --test-dir build
 cmake_minimum_required(VERSION 3.22.1)
-project(kawusapicc_tests LANGUAGES C CXX)
+project(qobuzapi_tests LANGUAGES C CXX)
 
 set(KAWUSAPI_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../src_QobuzApi" CACHE PATH
     "Path of the KawusapiCC library repository (src_QobuzApi)")
@@ -31,8 +33,8 @@ if(NOT EXISTS "${KAWUSAPI_SRC_DIR}/third_party/src_ArchiveEngine/CMakeLists.txt"
     "test_QobuzApi: the engine submodule is empty at '${KAWUSAPI_SRC_DIR}/third_party/src_ArchiveEngine'.\n"
     "Run: git -C ${KAWUSAPI_SRC_DIR} submodule update --init")
 endif()
-if(NOT EXISTS "${KAWUSAPI_DOC_DIR}/README.md")
-  message(STATUS "test_QobuzApi: doc_QobuzApi not found at '${KAWUSAPI_DOC_DIR}' (no test needs it).")
+if(NOT EXISTS "${KAWUSAPI_DOC_DIR}/manual.tex")
+  message(STATUS "test_QobuzApi: doc_QobuzApi/manual.tex not found at '${KAWUSAPI_DOC_DIR}' (no test needs it).")
 endif()
 
 # The tests rely on assert()-style checks of their own (tests/check.hh) but default to Debug like the other splits.
@@ -42,22 +44,19 @@ endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# src_QobuzApi expects the consumer to provide CURL::libcurl and a `tag` target (see src_QobuzApi/CMakeLists.txt).
-# Here: the system libcurl and the system TagLib (its imported target TagLib::tag is wrapped as `tag`).
+# src_QobuzApi's arc_net needs CURL::libcurl; on desktop arc_net finds the
+# system libcurl itself, but a consumer may provide CURL::libcurl before adding
+# the subdirectory (required on Android). Keeping find_package here makes the
+# desktop requirement explicit.
 find_package(CURL REQUIRED)
-find_package(taglib CONFIG REQUIRED)
-if(NOT TARGET tag)
-  add_library(tag INTERFACE)
-  target_link_libraries(tag INTERFACE TagLib::tag)
-endif()
 
 add_subdirectory("${KAWUSAPI_SRC_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/kobuzapi")
 
 # Every public header must compile on its own (one translation unit per header).
 set(KC_HEADERS
-  api/requests.hh api/service.hh core/credentials.hh core/errors.hh core/json.hh core/models.hh
+  api/curl_http.hh api/requests.hh api/service.hh core/credentials.hh core/errors.hh core/json.hh core/models.hh
   core/signing.hh download/download.hh metadata/config.hh metadata/embedder.hh metadata/extractor.hh
-  metadata/performers.hh)
+  metadata/mp4_tag.hh metadata/performers.hh)
 set(KC_HDR_SRCS "")
 foreach(h ${KC_HEADERS})
   string(REPLACE "/" "_" stem "${h}")
@@ -78,13 +77,27 @@ add_test(NAME kobuzapi_headers_selfcontained
          COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target kc_headers_check)
 
 # 2. Unit tests of the pure logic.
-foreach(t signing performers errors_config json env)
+foreach(t signing performers errors_config json env crypto streaming auth mp4_tag)
   add_executable(kc_${t}_test tests/${t}_test.cc)
   target_link_libraries(kc_${t}_test PRIVATE kobuzapi_core)
-  target_include_directories(kc_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+  target_include_directories(kc_${t}_test PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests
+      ${KAWUSAPI_SRC_DIR}/core/proto/include)
 endforeach()
 add_test(NAME kc_signing_test      COMMAND kc_signing_test)
 add_test(NAME kc_performers_test   COMMAND kc_performers_test)
 add_test(NAME kc_errors_config_test COMMAND kc_errors_config_test)
 add_test(NAME kc_json_test         COMMAND kc_json_test)
 add_test(NAME kc_env_test          COMMAND kc_env_test "${CMAKE_CURRENT_BINARY_DIR}/env_work")
+add_test(NAME kc_crypto_test       COMMAND kc_crypto_test)
+add_test(NAME kc_streaming_test    COMMAND kc_streaming_test)
+add_test(NAME kc_auth_test         COMMAND kc_auth_test "${CMAKE_CURRENT_BINARY_DIR}/auth_work")
+add_test(NAME kc_mp4_tag_test      COMMAND kc_mp4_tag_test "${CMAKE_CURRENT_BINARY_DIR}/mp4_work")
+
+# Developer live-validation tool (not a CTest test: it needs network and real
+# credentials supplied at runtime via --credentials FILE or QOBUZ_CREDENTIALS).
+add_executable(qobuzapi_live_validate tools/live_validate.cpp)
+target_link_libraries(qobuzapi_live_validate PRIVATE kobuzapi_core)
+if(NOT MSVC)
+  target_compile_options(qobuzapi_live_validate PRIVATE -Wall -Wextra)
+endif()
