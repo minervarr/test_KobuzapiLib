@@ -88,15 +88,12 @@ public final class Kobuzapi {
                                         String accessToken, String refreshToken,
                                         long expiresInSeconds);
 
-    /** Sets a previously obtained access token without a network round-trip. */
-    public static native void setAuthToken(long handle, String token);
-
     /** True when an access token is stored on the handle. */
     public static native boolean isAuthenticated(long handle);
 
     /**
      * Generic signed GET against the Qobuz API, e.g.
-     * {@code apiGet(h, "/album/search", new String[]{"query"}, new String[]{"Miles"})}.
+     * {@code apiGet(h, "album/search", new String[]{"query"}, new String[]{"Miles"})}.
      * Returns the raw response JSON, or null.
      */
     public static native String apiGet(long handle, String endpoint, String[] keys,
@@ -107,7 +104,7 @@ public final class Kobuzapi {
      * `preview`; full descriptors contain url_template, segments_count,
      * secret_key_hex, etc.), or null.
      */
-    public static native String getTrackFileUrl(long handle, long trackId, int formatId);
+    public static native String getMediaFile(long handle, long trackId, int formatId);
 
     /** Downloads one track; returns its file path, or null. */
     public static native String downloadTrack(long handle, int trackId, int formatId,
@@ -136,7 +133,4 @@ public final class Kobuzapi {
 
     /** Returns {trackId, downloadedBytes, totalBytes} of the latest progress. */
     public static native long[] getProgress(long handle);
-
-    /** Sets a global API request throttle; 0 disables it. */
-    public static native void setRequestsPerMinute(int rpm);
 }

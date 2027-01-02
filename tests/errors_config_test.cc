@@ -1,7 +1,6 @@
 // errors.hh (error constructors, Result<T>, engine error mapping) and metadata/config.hh.
 #include <string>
 
-#include "arc/http.hh"
 #include "check.hh"
 #include "core/errors.hh"
 #include "metadata/config.hh"

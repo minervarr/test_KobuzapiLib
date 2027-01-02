@@ -32,6 +32,6 @@ int main() {
     CHECK_EQ(kb::normalize_composer_name("  J. S. Bach-Jr,  "), std::string("j s bach jr"));
     CHECK(kb::is_duplicate_composer("Bach", {"johann bach"}));          // substring match
     CHECK(!kb::is_duplicate_composer("Mozart", {"johann bach"}));
-    CHECK(kb::parse_performers("").size() == 1);  // one empty group, as the Rust original
+    CHECK(kb::parse_performers("").size() == 1);  // one empty group
     return 0;
 }

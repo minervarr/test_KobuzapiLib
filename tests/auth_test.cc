@@ -37,27 +37,16 @@ int main(int argc, char **argv) {
     CHECK(svc.require_auth_token().error().code == kb::ErrorCode::Authentication);
     CHECK(!svc.tokens().has_value());
 
-    // HTTP clients exist and direct request auth snapshots credentials.
-    (void)svc.http_client();
-    auto auth = svc.request_auth("token123");
-    CHECK_EQ(auth.app_id, std::string(kb::kOfficialAppId));
-    CHECK_EQ(auth.user_auth_token, std::string("token123"));
-    (void)svc.cdn_client();
-
-    // set_auth_token marks the service authenticated.
-    svc.set_auth_token("access-token");
-    CHECK(svc.is_authenticated());
-    auto token = svc.require_auth_token();
-    CHECK(token.ok());
-    CHECK_EQ(token.value(), std::string("access-token"));
-    auto toks = svc.tokens();
-    CHECK(toks && toks->access_token == "access-token");
-
+    // set_tokens marks the service authenticated and round-trips the pair.
     kb::OAuthTokens modern;
     modern.access_token = "access2";
     modern.refresh_token = "refresh2";
     modern.expires_in = 3600;
     svc.set_tokens(modern);
+    CHECK(svc.is_authenticated());
+    auto token = svc.require_auth_token();
+    CHECK(token.ok());
+    CHECK_EQ(token.value(), std::string("access2"));
     auto roundtrip = svc.tokens();
     CHECK(roundtrip && roundtrip->access_token == "access2" &&
           roundtrip->refresh_token == "refresh2" &&

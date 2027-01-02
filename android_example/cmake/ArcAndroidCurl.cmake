@@ -1,8 +1,8 @@
-# Cross-compiles curl 8.11.1 (HTTP only, static) with the mbedTLS 3.6.2 TLS backend for the current Android ABI and
-# defines the CURL::libcurl target that src_ArchiveEngine's arc_net requires. Include it BEFORE add_subdirectory() of
-# src_ArchiveEngine (or of any repository that does):
-#     include(<path>/src_android_ArchiveEngine/cmake/ArcAndroidCurl.cmake)
-# There is no trust store on Android: the application passes a PEM bundle through HttpClient::Options::ca_bundle_path.
+# Cross-compiles curl 8.11.1 (HTTP only, static) with the mbedTLS TLS backend for the current Android ABI and
+# defines the CURL::libcurl target that src_QobuzApi's bounded transport requires. Include it BEFORE add_subdirectory()
+# of src_QobuzApi (or of any repository that does):
+#     include(<path>/test_QobuzApi/android_example/cmake/ArcAndroidCurl.cmake)
+# There is no trust store on Android: the application passes a PEM bundle through QobuzApiService::Config::ca_bundle_path.
 if(TARGET CURL::libcurl)
     return()
 endif()

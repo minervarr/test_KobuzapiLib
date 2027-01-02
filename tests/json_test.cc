@@ -23,12 +23,6 @@ int main() {
     CHECK_EQ(*a.value().name, std::string("Bill Evans"));
     CHECK(!a.value().picture.has_value());
 
-    // FileUrl: code can be a number.
-    auto f = kb::parse_json<kb::FileUrl>(R"({"track_id":1,"url":"https://h/f","format_id":27,"code":404})");
-    CHECK(f.ok());
-    CHECK_EQ(*f.value().url, std::string("https://h/f"));
-    CHECK_EQ(*f.value().code, std::string("404"));
-
     // Search response with pagination.
     auto s = kb::parse_json<kb::ArtistSearchResponse>(
         R"({"artists":{"items":[{"id":1,"name":"A"},{"id":2,"name":"B"}],"total":2,"limit":10,"offset":0}})");
@@ -36,7 +30,7 @@ int main() {
     CHECK_EQ(s.value().artists.items->size(), size_t(2));
     CHECK_EQ(*s.value().artists.total, 2);
 
-    // Modern Album fields: description, goodies and double sampling rates.
+    // Album fields: description, goodies and double sampling rates.
     auto album = kb::parse_json<kb::Album>(
         R"({"id":"abc","title":"T","maximum_sampling_rate":44.1,"description":"d","goodies":[{"id":25909,"url":"https://x/b.pdf","original_url":"https://x/o.pdf","name":"Booklet","file_format_id":21}]})");
     CHECK(album.ok());
@@ -45,7 +39,7 @@ int main() {
     CHECK_EQ(*album.value().goodies->front().original_url, std::string("https://x/o.pdf"));
     CHECK_EQ(*album.value().goodies->front().file_format_id, 21);
 
-    // Track modern fields and User country/login fields.
+    // Track availability/date fields and User country/login fields.
     auto track = kb::parse_json<kb::Track>(
         R"({"id":1,"title":"x","release_date_download":"2024-01-02","previewable":true,"purchasable":false})");
     CHECK(track.ok());
@@ -72,15 +66,6 @@ int main() {
     CHECK(fav_albums.value().albums && fav_albums.value().albums->items &&
           fav_albums.value().albums->items->size() == 1);
     CHECK(!fav_albums.value().album_ids.has_value());
-
-    // Modern FileUrl descriptor passthrough fields.
-    auto descriptor = kb::parse_json<kb::FileUrl>(
-        R"({"file_type":"full","track_id":9,"url_template":"https://x/$SEGMENT$","n_segments":26,"n_channels":2,"secret_key_hex":"00","blob":"b","format_id":7,"mime_type":"audio/mp4","sampling_rate":44100,"bit_depth":24})");
-    CHECK(descriptor.ok());
-    CHECK_EQ(*descriptor.value().file_type, std::string("full"));
-    CHECK_EQ(*descriptor.value().segments_count, 26);
-    CHECK_EQ(*descriptor.value().channels_count, 2);
-    CHECK_EQ(*descriptor.value().blob, std::string("b"));
 
     // FullMediaFile::segment_url replaces every $SEGMENT$ occurrence.
     kb::FullMediaFile media;

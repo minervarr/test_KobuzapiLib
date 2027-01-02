@@ -13,4 +13,4 @@ cmake --build "$build" -j"$(nproc)"
 ctest --test-dir "$build" --output-on-failure
 
 echo
-echo "Done: $build (kobuzapi_core, arc_util, arc_net, arc_tag, arc_json and the tests)"
+echo "Done: $build (kobuzapi_core, arc_util, arc_tag, arc_json and the tests)"

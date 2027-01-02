@@ -1,7 +1,7 @@
 # test_QobuzApi: tests of the kobuzapi_core library (QobuzApi).
 # The library lives in a SIBLING repository (src_QobuzApi); the documentation in doc_QobuzApi.
 # Tests (no network, no Android device, no hardware): core build/header checks,
-# modern signing, crypto primitives, protocol client flows with a fake
+# signing, crypto primitives, protocol client flows with a fake
 # transport, DASH segment/key decryption, MP4/FLAC/MP3 tagging, model parsing,
 # .env credentials, auth state and credential refresh.
 # The developer live-validation tool (qobuzapi_live_validate) needs real
@@ -45,18 +45,17 @@ endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# src_QobuzApi's arc_net needs CURL::libcurl; on desktop arc_net finds the
-# system libcurl itself, but a consumer may provide CURL::libcurl before adding
-# the subdirectory (required on Android). Keeping find_package here makes the
-# desktop requirement explicit.
+# src_QobuzApi's bounded transport needs CURL::libcurl; keeping find_package
+# here makes the desktop requirement explicit. A consumer may provide
+# CURL::libcurl before adding the subdirectory (required on Android).
 find_package(CURL REQUIRED)
 
 add_subdirectory("${QOBUZAPI_SRC_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/kobuzapi")
 
 # Every public header must compile on its own (one translation unit per header).
 set(KC_HEADERS
-  api/curl_http.hh api/requests.hh api/service.hh core/credentials.hh core/errors.hh core/json.hh core/models.hh
-  core/signing.hh download/download.hh metadata/config.hh metadata/embedder.hh metadata/extractor.hh
+  api/curl_http.hh api/service.hh core/credentials.hh core/errors.hh core/json.hh core/models.hh
+  download/download.hh metadata/config.hh metadata/embedder.hh metadata/extractor.hh
   metadata/mp4_tag.hh metadata/performers.hh)
 set(KC_HDR_SRCS "")
 foreach(h ${KC_HEADERS})
@@ -78,14 +77,13 @@ add_test(NAME kobuzapi_headers_selfcontained
          COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target kc_headers_check)
 
 # 2. Unit tests of the pure logic.
-foreach(t signing performers errors_config json env crypto streaming auth mp4_tag protocol)
+foreach(t performers errors_config json env crypto streaming auth mp4_tag protocol)
   add_executable(kc_${t}_test tests/${t}_test.cc)
   target_link_libraries(kc_${t}_test PRIVATE kobuzapi_core)
   target_include_directories(kc_${t}_test PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/tests
       ${QOBUZAPI_SRC_DIR}/core/proto/include)
 endforeach()
-add_test(NAME kc_signing_test      COMMAND kc_signing_test)
 add_test(NAME kc_performers_test   COMMAND kc_performers_test)
 add_test(NAME kc_errors_config_test COMMAND kc_errors_config_test)
 add_test(NAME kc_json_test         COMMAND kc_json_test)

@@ -81,24 +81,41 @@ jobjectArray to_string_array(JNIEnv *env, const std::vector<std::string> &v) {
     return arr;
 }
 
-std::string file_url_to_json(const kb::FileUrl &f) {
+bool media_to_json(const kb::MediaFileResult &media, long long track_id,
+                   std::string &out) {
     arc::json::Value j = arc::json::Value::object();
-    if (f.track_id) j["track_id"] = *f.track_id;
-    if (f.url) j["url"] = *f.url;
-    if (f.format_id) j["format_id"] = *f.format_id;
-    if (f.mime_type) j["mime_type"] = *f.mime_type;
-    if (f.duration) j["duration"] = *f.duration;
-    if (f.sampling_rate) j["sampling_rate"] = *f.sampling_rate;
-    if (f.bit_depth) j["bit_depth"] = *f.bit_depth;
-    if (f.file_type) j["file_type"] = *f.file_type;
-    if (f.url_template) j["url_template"] = *f.url_template;
-    if (f.segments_count) j["segments_count"] = *f.segments_count;
-    if (f.channels_count) j["channels_count"] = *f.channels_count;
-    if (f.codec) j["codec"] = *f.codec;
-    if (f.secret_key_hex) j["secret_key_hex"] = *f.secret_key_hex;
-    if (f.audio_file_id) j["audio_file_id"] = *f.audio_file_id;
-    if (f.blob) j["blob"] = *f.blob;
-    return j.dump();
+    if (const auto *full = std::get_if<kb::FullMediaFile>(&media)) {
+        j["track_id"] = static_cast<int>(track_id);
+        j["format_id"] = full->format_id;
+        j["mime_type"] = full->mime_type;
+        j["sampling_rate"] = static_cast<double>(full->sampling_rate);
+        j["bit_depth"] = full->bits_depth;
+        j["file_type"] = "full";
+        j["url_template"] = full->url_template;
+        j["segments_count"] = full->segments_count;
+        j["channels_count"] = full->channels_count;
+        j["codec"] = full->codec;
+        j["secret_key_hex"] = full->secret_key_hex;
+        if (full->audio_file_id) j["audio_file_id"] = *full->audio_file_id;
+        j["blob"] = full->tracking_blob;
+        if (!full->duration.empty()) {
+            try { j["duration"] = std::stod(full->duration); } catch (...) {}
+        }
+        out = j.dump();
+        return true;
+    }
+    if (const auto *preview = std::get_if<kb::PreviewMediaResult>(&media)) {
+        j["track_id"] = static_cast<int>(track_id);
+        j["format_id"] = preview->format_id;
+        j["mime_type"] = preview->mime_type;
+        j["duration"] = static_cast<double>(preview->duration);
+        j["url"] = preview->url;
+        j["file_type"] = "preview";
+        j["blob"] = preview->blob;
+        out = j.dump();
+        return true;
+    }
+    return false;
 }
 
 jlong create_handle(JNIEnv *env, jstring jAppId, jstring jAppSecret,
@@ -142,7 +159,7 @@ Java_io_nava_kobuzapi_Kobuzapi_getLastError(JNIEnv *env, jclass) {
 
 JNIEXPORT jstring JNICALL
 Java_io_nava_kobuzapi_Kobuzapi_version(JNIEnv *env, jclass) {
-    return jnew(env, "qobuzapi-android 2.1.0 (current Qobuz protocol 10.4.0.0)");
+    return jnew(env, "qobuzapi-android 2.2.0 (current Qobuz protocol 10.4.0.0)");
 }
 
 // app_id/app_secret may be empty: then credentials come from envPath's .env,
@@ -283,15 +300,6 @@ Java_io_nava_kobuzapi_Kobuzapi_setTokens(JNIEnv *env, jclass, jlong handle,
     }
 }
 
-JNIEXPORT void JNICALL
-Java_io_nava_kobuzapi_Kobuzapi_setAuthToken(JNIEnv *env, jclass, jlong handle,
-                                            jstring jToken) {
-    try {
-        handle_of(handle)->service.set_auth_token(jstr(env, jToken));
-    } catch (...) {
-    }
-}
-
 JNIEXPORT jboolean JNICALL
 Java_io_nava_kobuzapi_Kobuzapi_isAuthenticated(JNIEnv *, jclass, jlong handle) {
     try {
@@ -302,14 +310,13 @@ Java_io_nava_kobuzapi_Kobuzapi_isAuthenticated(JNIEnv *, jclass, jlong handle) {
 }
 
 // Generic signed GET; returns the raw response JSON. Endpoint e.g.
-// "/album/search", params as parallel key/value arrays.
+// "album/search" (or "/album/search"), params as parallel key/value arrays.
 JNIEXPORT jstring JNICALL
 Java_io_nava_kobuzapi_Kobuzapi_apiGet(JNIEnv *env, jclass, jlong handle, jstring jEndpoint,
                                       jobjectArray jKeys, jobjectArray jValues) {
     try {
         auto *h = handle_of(handle);
-
-        kb::api::Params params;
+        std::vector<std::pair<std::string, std::string>> params;
         jsize n_keys = jKeys ? env->GetArrayLength(jKeys) : 0;
         jsize n_values = jValues ? env->GetArrayLength(jValues) : 0;
         for (jsize i = 0; i < n_keys && i < n_values; ++i) {
@@ -320,21 +327,12 @@ Java_io_nava_kobuzapi_Kobuzapi_apiGet(JNIEnv *env, jclass, jlong handle, jstring
             env->DeleteLocalRef(jv);
         }
 
-        auto token = h->service.require_auth_token();
-        if (!token.ok()) {
-            set_error(token.error());
-            return nullptr;
-        }
-        auto result = kb::api::signed_get_raw(h->service.http_client(),
-                                              h->service.base_url(),
-                                              jstr(env, jEndpoint),
-                                              std::move(params),
-                                              h->service.request_auth(token.value()));
+        auto result = h->service.get_json(jstr(env, jEndpoint), params, true);
         if (!result.ok()) {
             set_error(result.error());
             return nullptr;
         }
-        return jnew(env, result.value());
+        return jnew(env, result.value().dump());
     } catch (const std::exception &e) {
         set_exception_error(e);
         return nullptr;
@@ -347,7 +345,7 @@ Java_io_nava_kobuzapi_Kobuzapi_apiGet(JNIEnv *env, jclass, jlong handle, jstring
 // Returns the current media descriptor as JSON (format, segments, template,
 // media key, etc.) or null on failure.
 JNIEXPORT jstring JNICALL
-Java_io_nava_kobuzapi_Kobuzapi_getTrackFileUrl(JNIEnv *env, jclass, jlong handle,
+Java_io_nava_kobuzapi_Kobuzapi_getMediaFile(JNIEnv *env, jclass, jlong handle,
                                                jlong trackId, jint formatId) {
     try {
         auto *h = handle_of(handle);
@@ -356,37 +354,12 @@ Java_io_nava_kobuzapi_Kobuzapi_getTrackFileUrl(JNIEnv *env, jclass, jlong handle
             set_error(result.error());
             return nullptr;
         }
-        kb::FileUrl f;
-        if (const auto *full = std::get_if<kb::FullMediaFile>(&result.value())) {
-            f.track_id = static_cast<int>(trackId);
-            f.format_id = full->format_id;
-            f.mime_type = full->mime_type;
-            f.sampling_rate = static_cast<double>(full->sampling_rate);
-            f.bit_depth = full->bits_depth;
-            f.file_type = "full";
-            f.url_template = full->url_template;
-            f.segments_count = full->segments_count;
-            f.channels_count = full->channels_count;
-            f.codec = full->codec;
-            f.secret_key_hex = full->secret_key_hex;
-            f.audio_file_id = full->audio_file_id;
-            f.blob = full->tracking_blob;
-            if (!full->duration.empty()) {
-                try { f.duration = std::stod(full->duration); } catch (...) {}
-            }
-        } else if (const auto *preview = std::get_if<kb::PreviewMediaResult>(&result.value())) {
-            f.track_id = static_cast<int>(trackId);
-            f.format_id = preview->format_id;
-            f.mime_type = preview->mime_type;
-            f.duration = static_cast<double>(preview->duration);
-            f.url = preview->url;
-            f.file_type = "preview";
-            f.blob = preview->blob;
-        } else {
+        std::string json;
+        if (!media_to_json(result.value(), trackId, json)) {
             g_last_error = "unknown media descriptor";
             return nullptr;
         }
-        return jnew(env, file_url_to_json(f));
+        return jnew(env, json);
     } catch (const std::exception &e) {
         set_exception_error(e);
         return nullptr;
@@ -515,12 +488,6 @@ Java_io_nava_kobuzapi_Kobuzapi_getProgress(JNIEnv *env, jclass, jlong handle) {
     jlongArray arr = env->NewLongArray(3);
     if (arr) env->SetLongArrayRegion(arr, 0, 3, values);
     return arr;
-}
-
-// Global API throttle; 0 disables (relies on 429 backoff).
-JNIEXPORT void JNICALL
-Java_io_nava_kobuzapi_Kobuzapi_setRequestsPerMinute(JNIEnv *, jclass, jint rpm) {
-    kb::api::set_requests_per_minute(rpm > 0 ? static_cast<uint32_t>(rpm) : 0);
 }
 
 } // extern "C"
